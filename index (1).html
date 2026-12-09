@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Uhr-Dashboard</title>
+<style>
+:root{--akzent:#4fd1c5}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#000;color:#eee;overflow:hidden;font-family:Roboto,system-ui,sans-serif;user-select:none;-webkit-tap-highlight-color:transparent}
+#dash{position:fixed;inset:0;display:grid;grid-template-columns:1.6fr 1fr;align-items:center;gap:3vw;padding:4vh 6vw;transition:opacity 1s,transform 2s}
+#zeit{font-size:min(19vw,44vh);font-weight:200;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+#sek{font-size:.28em;color:var(--akzent);margin-left:.2em}
+#datum{font-size:min(3.4vw,8vh);color:var(--akzent);margin-top:2vh}
+#akku{font-size:min(2vw,5vh);color:#777;margin-top:3vh}
+#wetter{border-left:1px solid #222;padding-left:3vw;min-width:0}
+#ort{font-size:min(2.4vw,6vh);color:#999}
+#jetzt{font-size:min(7vw,17vh);font-weight:300;white-space:nowrap}
+#text{font-size:min(2.4vw,6vh)}
+#gefuehlt,#stand{font-size:min(1.8vw,4.5vh);color:#777;margin-top:.5vh}
+#tage{margin-top:3vh;font-size:min(2.2vw,5.5vh)}
+.tag{display:grid;grid-template-columns:3em 2em 1fr;padding:.6vh 0}
+.tag span:last-child{text-align:right;white-space:nowrap}
+@media (orientation:portrait){
+ #dash{grid-template-columns:1fr;align-content:center;text-align:center;gap:6vh}
+ #zeit{font-size:26vw}#datum{font-size:6vw}#akku{font-size:4vw}
+ #wetter{border:0;padding:0}#ort,#text{font-size:5vw}#jetzt{font-size:18vw}
+ #gefuehlt,#stand{font-size:3.5vw}#tage{font-size:4.5vw}
+}
+body.nacht #dash{opacity:.35}
+body.nacht{--akzent:#e0603a}
+body.nacht #zeit{color:#e0603a}
+#leiste{position:fixed;right:3vw;bottom:3vh;display:none;gap:10px;z-index:2}
+#leiste.an{display:flex}
+button,input,select{font:inherit;font-size:16px;background:#1b1b1b;color:#eee;border:1px solid #444;border-radius:10px;padding:10px 14px}
+dialog{margin:auto;background:#111;color:#eee;border:1px solid #333;border-radius:16px;padding:20px;width:min(90vw,420px);max-height:92vh;overflow:auto}
+dialog label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
+dialog input[type=text]{width:60%}
+dialog menu{display:flex;justify-content:flex-end;gap:10px}
+#fehler{color:#f88;margin-bottom:10px}
+</style>
+</head>
+<body>
+<main id="dash">
+ <section>
+  <div id="zeit"><span id="hm">--:--</span><span id="sek"></span></div>
+  <div id="datum"></div>
+  <div id="akku"></div>
+ </section>
+ <section id="wetter">
+  <div id="ort"></div>
+  <div id="jetzt">--°</div>
+  <div id="text">Wetter wird geladen …</div>
+  <div id="gefuehlt"></div>
+  <div id="tage"></div>
+  <div id="stand"></div>
+ </section>
+</main>
+
+<nav id="leiste">
+ <button id="voll">Vollbild</button>
+ <button id="einst">Einstellungen</button>
+</nav>
+
+<dialog id="dlg">
+ <form id="form">
+  <label>Ort <input type="text" id="fOrt" required></label>
+  <label>Sekunden anzeigen <input type="checkbox" id="fSek"></label>
+  <label>Nachtmodus ab <input type="time" id="fVon" required></label>
+  <label>Nachtmodus bis <input type="time" id="fBis" required></label>
+  <label>Akzentfarbe <input type="color" id="fFarbe"></label>
+  <div id="fehler"></div>
+  <menu><button type="button" id="zu">Abbrechen</button><button>Speichern</button></menu>
+ </form>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const standard = {ort:'Berlin',lat:52.52,lon:13.405,sek:true,von:'22:00',bis:'06:30',farbe:'#4fd1c5'};
+let cfg = {...standard};
+try { Object.assign(cfg, JSON.parse(localStorage.getItem('dash') || '{}')); } catch {}
+
+/* Uhr */
+const minuten = s => { const [h,m] = s.split(':').map(Number); return h*60+m; };
+function istNacht(d){
+  const n = d.getHours()*60+d.getMinutes(), a = minuten(cfg.von), b = minuten(cfg.bis);
+  return a <= b ? n >= a && n < b : n >= a || n < b;
+}
+function tick(){
+  const d = new Date();
+  $('hm').textContent = d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+  $('sek').textContent = cfg.sek ? String(d.getSeconds()).padStart(2,'0') : '';
+  $('datum').textContent = d.toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long'});
+  document.body.classList.toggle('nacht', istNacht(d));
+  setTimeout(tick, 1000 - d.getMilliseconds());
+}
+
+/* Wetter (Open-Meteo, kostenlos, ohne API-Schlüssel) */
+function wetterArt(c){
+  if(c===0) return ['☀️','Klar'];
+  if(c<=2) return ['🌤️','Leicht bewölkt'];
+  if(c===3) return ['☁️','Bedeckt'];
+  if(c<=48) return ['🌫️','Nebel'];
+  if(c<=57) return ['🌦️','Nieselregen'];
+  if(c<=67) return ['🌧️','Regen'];
+  if(c<=77) return ['🌨️','Schnee'];
+  if(c<=82) return ['🌧️','Regenschauer'];
+  if(c<=86) return ['🌨️','Schneeschauer'];
+  return ['⛈️','Gewitter'];
+}
+let letzterStand = '';
+async function ladeWetter(){
+  $('ort').textContent = cfg.ort;
+  const ort = cfg.ort;
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${cfg.lat}&longitude=${cfg.lon}&current=temperature_2m,apparent_temperature,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=4`);
+    if(!r.ok) throw new Error(r.status);
+    const w = await r.json();
+    if(ort !== cfg.ort) return;
+    const [icon,text] = wetterArt(w.current.weather_code);
+    $('jetzt').textContent = `${icon} ${Math.round(w.current.temperature_2m)}°`;
+    $('text').textContent = text;
+    $('gefuehlt').textContent = `Gefühlt ${Math.round(w.current.apparent_temperature)}°`;
+    $('tage').innerHTML = w.daily.time.slice(1).map((t,i) => {
+      const k = i+1;
+      const name = new Date(t+'T12:00').toLocaleDateString('de-DE',{weekday:'short'});
+      return `<div class="tag"><span>${name}</span><span>${wetterArt(w.daily.weather_code[k])[0]}</span><span>${Math.round(w.daily.temperature_2m_min[k])}° / ${Math.round(w.daily.temperature_2m_max[k])}°</span></div>`;
+    }).join('');
+    letzterStand = new Date().toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+    $('stand').textContent = `Stand ${letzterStand}`;
+  } catch {
+    $('stand').textContent = letzterStand ? `Offline, Stand ${letzterStand}` : 'Kein Wetter verfügbar';
+    if(!letzterStand) $('text').textContent = '';
+  }
+}
+
+/* Akku */
+if(navigator.getBattery) navigator.getBattery().then(b => {
+  const zeige = () => $('akku').textContent = `Akku ${Math.round(b.level*100)} %${b.charging ? ' ⚡' : ''}`;
+  b.onlevelchange = b.onchargingchange = zeige;
+  zeige();
+});
+
+/* Display wach halten */
+let sperre = null;
+async function wach(){
+  if(!('wakeLock' in navigator) || document.visibilityState !== 'visible' || (sperre && !sperre.released)) return;
+  try { sperre = await navigator.wakeLock.request('screen'); } catch {}
+}
+document.addEventListener('visibilitychange', () => { if(document.visibilityState==='visible'){ wach(); ladeWetter(); } });
+
+/* Einbrennschutz: Inhalt jede Minute leicht verschieben */
+setInterval(() => {
+  const z = () => Math.round(Math.random()*16-8);
+  $('dash').style.transform = `translate(${z()}px,${z()}px)`;
+}, 60000);
+
+/* Bedienung: Antippen zeigt die Knöpfe */
+let weg;
+document.addEventListener('click', e => {
+  wach();
+  if(e.target.closest('dialog')) return;
+  $('leiste').classList.add('an');
+  clearTimeout(weg);
+  weg = setTimeout(() => $('leiste').classList.remove('an'), 5000);
+});
+$('voll').onclick = async () => {
+  try {
+    if(document.fullscreenElement) return await document.exitFullscreen();
+    await document.documentElement.requestFullscreen();
+    await screen.orientation.lock('landscape');
+  } catch {}
+};
+$('einst').onclick = () => {
+  $('fOrt').value = cfg.ort; $('fSek').checked = cfg.sek;
+  $('fVon').value = cfg.von; $('fBis').value = cfg.bis; $('fFarbe').value = cfg.farbe;
+  $('fehler').textContent = '';
+  $('dlg').showModal();
+};
+$('zu').onclick = () => $('dlg').close();
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const neu = {...cfg, sek:$('fSek').checked, von:$('fVon').value, bis:$('fBis').value, farbe:$('fFarbe').value};
+  const name = $('fOrt').value.trim();
+  if(name !== cfg.ort){
+    try {
+      const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=de&name=${encodeURIComponent(name)}`);
+      const t = (await r.json()).results?.[0];
+      if(!t){ $('fehler').textContent = 'Ort nicht gefunden.'; return; }
+      Object.assign(neu, {ort:t.name, lat:t.latitude, lon:t.longitude});
+      letzterStand = ''; $('jetzt').textContent = '--°'; $('tage').innerHTML = ''; $('gefuehlt').textContent = '';
+    } catch { $('fehler').textContent = 'Ortssuche nicht erreichbar.'; return; }
+  }
+  cfg = neu;
+  try { localStorage.setItem('dash', JSON.stringify(cfg)); } catch {}
+  anwenden();
+  $('dlg').close();
+};
+function anwenden(){
+  document.documentElement.style.setProperty('--akzent', cfg.farbe);
+  document.body.classList.toggle('nacht', istNacht(new Date()));
+  ladeWetter();
+}
+
+anwenden(); tick(); wach();
+setInterval(ladeWetter, 15*60*1000);
+</script>
+</body>
+</html>
